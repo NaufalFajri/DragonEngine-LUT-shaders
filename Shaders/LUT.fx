@@ -7,7 +7,7 @@
 //+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 
 #ifndef fLUT_TextureName
-	#define fLUT_TextureName "lut.png"
+	#define fLUT_TextureName "default.bmp"
 #endif
 #ifndef fLUT_TileSizeXY
 	#define fLUT_TileSizeXY 32
@@ -48,27 +48,43 @@ sampler	SamplerLUT 	{ Texture = texLUT; };
 
 void PS_LUT_Apply(float4 vpos : SV_Position, float2 texcoord : TEXCOORD, out float4 res : SV_Target0)
 {
-	float4 color = tex2D(ReShade::BackBuffer, texcoord.xy);
-	float2 texelsize = 1.0 / fLUT_TileSizeXY;
-	texelsize.x /= fLUT_TileAmount;
+    float4 color = tex2D(ReShade::BackBuffer, texcoord.xy);
 
-	float3 lutcoord = float3((color.xy*fLUT_TileSizeXY-color.xy+0.5)*texelsize.xy,color.z*fLUT_TileSizeXY-color.z);
-	float lerpfact = frac(lutcoord.z);
-	lutcoord.x += (lutcoord.z-lerpfact)*texelsize.y;
+    // Convert to 0–255 range like PNG data
+    float3 col255 = saturate(color.rgb) * 255.0;
 
-	float3 lutcolor = lerp(tex2D(SamplerLUT, lutcoord.xy).xyz, tex2D(SamplerLUT, float2(lutcoord.x+texelsize.y,lutcoord.y)).xyz,lerpfact);
+    // Find LUT coordinates
+    int xLUT = (int)(col255.g / 16) * 16 + (int)(col255.r / 16);
+    int yLUT = 15 - (int)(col255.b / 16);
 
-	color.xyz = lerp(normalize(color.xyz), normalize(lutcolor.xyz), fLUT_AmountChroma) * 
-	            lerp(length(color.xyz),    length(lutcolor.xyz),    fLUT_AmountLuma);
+    // Compute UV into LUT texture (assuming 256x16 layout like your JS LUTs)
+    float2 lutUV = float2((xLUT + 0.5) / 256.0, (yLUT + 0.5) / 16.0);
 
-	res.xyz = color.xyz;
-	res.w = 1.0;
+    // Sample LUT
+    float3 lutColor = tex2D(SamplerLUT, lutUV).rgb * 255.0;
+
+    // Add remainders (% 16 like in JS)
+    int rRem = (int)col255.r % 16;
+    int gRem = (int)col255.g % 16;
+    int bRem = (int)col255.b % 16;
+
+    float3 remainder = float3(rRem, gRem, bRem);
+
+    float3 newColor = lutColor.bgr + remainder;
+
+    // Clamp back to [0–1]
+    newColor = saturate(newColor / 255.0);
+
+    // Blend with original color based on chroma slider
+    float3 finalColor = lerp(color.rgb, newColor, fLUT_AmountChroma);
+
+    res.rgb = finalColor;
+    res.a = 1.0;
 }
 
 //++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 //
 //++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-
 
 technique LUT
 {
